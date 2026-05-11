@@ -1,0 +1,230 @@
+Ecco il codice completo e aggiornato. Ho mantenuto l'estetica "Auditor" originale ma ho riorganizzato il layout per il **Landscape (Orizzontale)**: la telecamera occupa il 70% a sinistra e il pannello di controllo il 30% a destra.
+Ho anche inserito una logica "Smart" per le **Info-Cards**: ora rilevano la loro posizione e si aprono sempre verso il centro del video, così da non finire mai fuori dallo schermo (ritagliate). Le immagini mostrano ora specificamente situazioni di **carenza** (uffici bui, cubicoli grigi, isolamento).
+```html
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, orientation=landscape">
+    <title>Olivetti Auditor v6.0 - Landscape Edition</title>
+    <style>
+        body, html { margin: 0; padding: 0; height: 100%; width: 100%; overflow: hidden; background: #000; font-family: -apple-system, system-ui, sans-serif; color: white; }
+        
+        /* Layout Orizzontale: Video 70%, Pannello 30% */
+        video, canvas#capture { 
+            position: fixed; top: 0; left: 0; width: 70vw; height: 100vh; 
+            object-fit: cover; z-index: 1; border-right: 1px solid rgba(255,255,255,0.1);
+        }
+        canvas#capture { z-index: 2; display: none; }
+
+        #scan-line {
+            position: fixed; width: 70vw; height: 2px; background: rgba(255,255,255,0.8);
+            top: 0; left: 0; display: none; animation: scanH 2.5s linear infinite; z-index: 15;
+            box-shadow: 0 0 15px white;
+        }
+
+        /* MARKERS */
+        .marker { position: absolute; z-index: 100; display: none; transform: translate(-50%, -50%); }
+        .dot { 
+            width: 22px; height: 22px; background: white; border-radius: 50%; 
+            cursor: pointer; box-shadow: 0 0 15px white; border: 2px solid rgba(0,0,0,0.3);
+        }
+        
+        /* Info Card: posizionata dinamicamente via JS per restare nel 70vw */
+        .info-card { 
+            position: absolute; background: rgba(0,0,0,0.95); border: 1px solid white;
+            padding: 12px; width: 200px; font-size: 10px; line-height: 1.4;
+            z-index: 110; display: none; backdrop-filter: blur(15px); border-radius: 10px;
+            pointer-events: none; box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+        }
+        .ref-img {
+            width: 100%; height: 95px; background-size: cover; background-position: center;
+            margin-top: 8px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.3);
+            background-color: #222;
+        }
+
+        /* PANNELLO LATERALE DESTRO */
+        .ui-panel {
+            position: absolute; top: 0; right: 0; width: 30vw; height: 100vh;
+            background: rgba(15, 15, 15, 0.85); backdrop-filter: blur(25px); -webkit-backdrop-filter: blur(25px);
+            z-index: 20; padding: 25px; box-sizing: border-box;
+            display: flex; flex-direction: column; justify-content: center;
+        }
+
+        .header-ui { margin-bottom: 20px; border-bottom: 1px solid rgba(255,255,255,0.1); padding-bottom: 10px; }
+        .title-ui { font-size: 10px; font-weight: 800; letter-spacing: 2px; color: #888; text-transform: uppercase; }
+
+        .gauge-section { display: flex; flex-direction: column; align-items: center; gap: 15px; }
+        .gauge-box { position: relative; width: 100px; height: 50px; overflow: hidden; }
+        .gauge-bg { width: 100px; height: 100px; border-radius: 50%; background: conic-gradient(from -90deg, #ff453a 0%, #ffd60a 25%, #32d74b 50%, #333 50%); mask: radial-gradient(circle, transparent 58%, black 59%); -webkit-mask: radial-gradient(circle, transparent 58%, black 59%); }
+        .needle { position: absolute; bottom: 0; left: 50%; width: 2px; height: 45px; background: white; transform-origin: bottom center; transform: rotate(-90deg); transition: transform 2s cubic-bezier(0.1, 0.5, 0.1, 1); }
+
+        .bars-section { width: 100%; margin-top: 15px; }
+        .stat-row { margin-bottom: 12px; }
+        .stat-label { display: flex; justify-content: space-between; font-size: 8px; font-weight: 900; margin-bottom: 4px; text-transform: uppercase; letter-spacing: 1px; }
+        .bar-track { width: 100%; height: 2px; background: rgba(255,255,255,0.1); }
+        .bar-fill { height: 100%; width: 0%; transition: width 2s ease; background: white; }
+
+        .btn-action { 
+            width: 100%; padding: 15px; border: 1px solid white; background: none; 
+            color: white; font-size: 10px; font-weight: 800; letter-spacing: 2px; 
+            cursor: pointer; text-transform: uppercase; margin-top: 25px; border-radius: 4px; 
+            transition: all 0.3s;
+        }
+        .btn-action:active { background: white; color: black; }
+        #btn-reset { display: none; background: white; color: black; }
+
+        @keyframes scanH { from { top: 0; } to { top: 100vh; } }
+    </style>
+</head>
+<body>
+    <video id="v" autoplay playsinline muted></video>
+    <canvas id="capture"></canvas>
+    <canvas id="proc" style="display:none;"></canvas>
+    <div id="scan-line"></div>
+
+    <div id="m-light" class="marker"><div class="dot" onclick="toggleM('m-light')"></div>
+        <div class="info-card"><b>SOTTOSOGLIA LUMINOSA</b><br>Rilevato ambiente ipo-illuminato. L'assenza di luce naturale riduce la reattività cognitiva.
+        <div class="ref-img" style="background-image: url('https://images.unsplash.com/photo-1510074377623-8cf13fb86c08?w=400');"></div></div>
+    </div>
+
+    <div id="m-bio" class="marker"><div class="dot" onclick="toggleM('m-bio')"></div>
+        <div class="info-card"><b>CARENZA BIOFILICA</b><br>Ambiente artificiale rilevato. Mancanza di ossigenazione visiva e purificazione naturale.
+        <div class="ref-img" style="background-image: url('https://images.unsplash.com/photo-1497366754035-f200968a6e72?w=400');"></div></div>
+    </div>
+
+    <div id="m-cult" class="marker"><div class="dot" onclick="toggleM('m-cult')"></div>
+        <div class="info-card"><b>STERILITÀ CULTURALE</b><br>Assenza di stimoli intellettuali. Lo spazio non comunica identità né storia.
+        <div class="ref-img" style="background-image: url('https://images.unsplash.com/photo-1531265726475-52ad60219627?w=400');"></div></div>
+    </div>
+
+    <div id="m-soc" class="marker"><div class="dot" onclick="toggleM('m-soc')"></div>
+        <div class="info-card"><b>DEFICIT UMANO</b><br>Layout che favorisce l'alienazione. Mancano zone di decompressione sociale.
+        <div class="ref-img" style="background-image: url('https://images.unsplash.com/photo-1497366811353-6870744d04b2?w=400');"></div></div>
+    </div>
+
+    <div class="ui-panel">
+        <div class="header-ui">
+            <div class="title-ui">Olivetti Auditor Pro</div>
+            <div id="score-text" style="font-size: 12px; font-weight: 900; color: #ffd60a; margin-top: 5px;">PRONTO ALL'USO</div>
+        </div>
+        <div class="gauge-section">
+            <div class="gauge-box"><div class="gauge-bg"></div><div id="needle" class="needle"></div></div>
+            <div class="bars-section">
+                <div class="stat-row">
+                    <div class="stat-label"><span>Luce & Bio</span><span id="txt1">0%</span></div>
+                    <div class="bar-track"><div id="b1" class="bar-fill"></div></div>
+                </div>
+                <div class="stat-row">
+                    <div class="stat-label"><span>Cultura</span><span id="txt2">0%</span></div>
+                    <div class="bar-track"><div id="b2" class="bar-fill" style="background:#0ff"></div></div>
+                </div>
+                <div class="stat-row">
+                    <div class="stat-label"><span>Umanità</span><span id="txt3">0%</span></div>
+                    <div class="bar-track"><div id="b3" class="bar-fill" style="background:#0ff"></div></div>
+                </div>
+            </div>
+        </div>
+        <button id="btn-scan" class="btn-action" onclick="runScan()">Esegui Perizia</button>
+        <button id="btn-reset" class="btn-action" onclick="reset()">Nuova Analisi</button>
+    </div>
+
+    <script>
+        const v = document.getElementById('v');
+        const cap = document.getElementById('capture');
+        const proc = document.getElementById('proc');
+
+        async function init() {
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+                v.srcObject = stream;
+            } catch (err) { alert("Attenzione: Ruota il dispositivo o abilita i permessi camera."); }
+        }
+
+        function runScan() {
+            document.getElementById('scan-line').style.display = 'block';
+            document.getElementById('btn-scan').innerText = "ELABORAZIONE...";
+            
+            setTimeout(() => {
+                const ctx = proc.getContext('2d');
+                proc.width = 100; proc.height = 100;
+                ctx.drawImage(v, 0, 0, 100, 100);
+                const data = ctx.getImageData(0,0,100,100).data;
+
+                let l=0, g=0, c=0;
+                for(let i=0; i<data.length; i+=4) {
+                    let avg = (data[i]+data[i+1]+data[i+2])/3;
+                    l += avg;
+                    if(data[i+1] > data[i]+8 && data[i+1] > data[i+2]+8) g++;
+                    if(i>4 && Math.abs(avg - (data[i-4]+data[i-3]+data[i-2])/3) > 35) c++;
+                }
+
+                const sLuceBio = Math.min(((l/data.length)*1.3 + (g/2000)*100)/2, 100);
+                const sCult = Math.min(c/18, 100);
+                const sUman = Math.max(100 - (c/25), 25);
+                const total = Math.round((sLuceBio + sCult + sUman)/3);
+
+                cap.width = v.videoWidth; cap.height = v.videoHeight;
+                cap.getContext('2d').drawImage(v, 0, 0);
+                cap.style.display = 'block'; v.pause();
+                document.getElementById('scan-line').style.display = 'none';
+
+                document.getElementById('needle').style.transform = `rotate(${-90 + (total*1.8)}deg)`;
+                document.getElementById('score-text').innerText = total + "% IDONEITÀ";
+                uB('b1', 'txt1', sLuceBio); uB('b2', 'txt2', sCult); uB('b3', 'txt3', sUman);
+
+                // Mostra Marker se carenti (Area 70vw)
+                if(sLuceBio < 55) { 
+                    if(l/data.length < 100) showM('m-light', 25, 20);
+                    if(g < 100) showM('m-bio', 65, 15);
+                }
+                if(sCult < 45) showM('m-cult', 35, 55);
+                if(sUman < 45) showM('m-soc', 75, 40);
+
+                document.getElementById('btn-scan').style.display = 'none';
+                document.getElementById('btn-reset').style.display = 'block';
+            }, 2500);
+        }
+
+        function uB(b, t, v) { 
+            document.getElementById(b).style.width = v + "%"; 
+            document.getElementById(t).innerText = Math.round(v) + "%"; 
+        }
+
+        function showM(id, t, l) {
+            const el = document.getElementById(id);
+            const card = el.querySelector('.info-card');
+            el.style.top = t + "%"; el.style.left = l + "%";
+            el.style.display = 'block';
+            
+            // Logica anti-ritaglio card: se è troppo a sinistra/destra o alto/basso
+            if (l < 35) { card.style.left = "30px"; card.style.right = "auto"; } 
+            else { card.style.right = "30px"; card.style.left = "auto"; }
+            
+            if (t < 40) { card.style.top = "20px"; card.style.bottom = "auto"; } 
+            else { card.style.bottom = "20px"; card.style.top = "auto"; }
+        }
+
+        function toggleM(id) {
+            const card = document.getElementById(id).querySelector('.info-card');
+            const isVisible = card.style.display === 'block';
+            document.querySelectorAll('.info-card').forEach(c => c.style.display = 'none');
+            card.style.display = isVisible ? 'none' : 'block';
+        }
+
+        function reset() {
+            cap.style.display = 'none'; v.play();
+            document.querySelectorAll('.marker').forEach(m => m.style.display = 'none');
+            document.querySelectorAll('.info-card').forEach(c => c.style.display = 'none');
+            document.getElementById('needle').style.transform = `rotate(-90deg)`;
+            document.getElementById('btn-scan').style.display = 'block';
+            document.getElementById('btn-scan').innerText = "Esegui Perizia";
+            document.getElementById('btn-reset').style.display = 'none';
+            document.getElementById('score-text').innerText = "PRONTO ALL'USO";
+        }
+        window.onload = init;
+    </script>
+</body>
+</html>
+
+```
